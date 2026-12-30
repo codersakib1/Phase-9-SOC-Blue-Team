@@ -1,0 +1,87 @@
+# Two linked documents:
+#   1. a base rule that matches ONE failed SSH password attempt
+#   2. a correlation rule that alerts when one source crosses the threshold
+# Only the correlation rule should page an analyst.
+title: SSH Failed Password Attempt
+id: 5ec2262c-b572-465f-b4fb-3b2de04c575a
+name: ssh_failed_password
+status: experimental
+description: |
+    Matches a single failed SSH password attempt written by sshd.
+    Building block for the SSH Brute Force correlation below. Not an alert on its own.
+references:
+    - https://attack.mitre.org/techniques/T1110/
+author: codersakib1
+date: 2026-12-28
+tags:
+    - attack.credential-access
+    - attack.t1110
+logsource:
+    product: linux
+    service: sshd
+detection:
+    # "Invalid user X from ..." is deliberately not matched. sshd logs it in
+    # addition to "Failed password for invalid user X", so matching both would
+    # count one attempt twice.
+    keywords:
+        - 'Failed password for'
+    condition: keywords
+falsepositives:
+    - Users mistyping a password
+level: informational
+---
+title: SSH Brute Force From Single Source
+id: 60106c16-1192-4901-a49e-7eb98dc5932f
+status: experimental
+description: |
+    Detects 10 or more failed SSH password attempts from one source IP against
+    one host within 5 minutes. Covers password guessing against a single account
+    and spraying across many accounts on the same host.
+references:
+    - https://attack.mitre.org/techniques/T1110/001/
+    - https://attack.mitre.org/techniques/T1110/003/
+author: codersakib1
+date: 2026-12-28
+tags:
+    - attack.credential-access
+    - attack.t1110.001
+    - attack.t1110.003
+correlation:
+    type: event_count
+    rules:
+        - ssh_failed_password
+    group-by:
+        - src_ip
+        - host
+    timespan: 5m
+    condition:
+        gte: 10
+falsepositives:
+    - Service accounts or scripts still using an expired or rotated password
+    - Authorised vulnerability scanners and penetration tests
+    - Many users behind one NAT or VPN egress address
+level: medium
+
+# ---------------------------------------------------------------------------
+# TUNING NOTES
+#
+# Prerequisite: the SIEM must extract src_ip from the sshd message. Without
+#   that field the group-by returns nothing and the rule fails silently.
+#
+# Threshold: 10 in 5m is a starting point. Run the base rule over 14-30 days,
+#   take the highest legitimate count per source, and set the threshold above it.
+#   Internet-facing hosts usually need a higher value or a separate rule.
+#
+# Exclusions: exclude scanners by exact IP, with an owner and an expiry date.
+#   Never exclude a whole internal range: that hides lateral movement.
+#
+# Severity: raise to HIGH when the source is internal. Raise to CRITICAL when
+#   "Accepted password" follows from the same src_ip (Tier-1 checks this in the SOP).
+#
+# Known blind spots:
+#   - Low-and-slow guessing under 10 per 5m. Add a 24h variant.
+#   - Distributed attempts from many IPs. Add a variant grouped by user.
+#   - One source trying many hosts a few times each. Add a variant grouped
+#     by src_ip only, counting distinct hosts.
+#   - syslog "message repeated N times" lines count as one event.
+# ---------------------------------------------------------------------------

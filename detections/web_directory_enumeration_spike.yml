@@ -1,0 +1,101 @@
+# Two linked documents:
+#   1. a base rule that matches ONE denied or missing web path
+#   2. a correlation rule that alerts when one client requests many DIFFERENT ones
+# Only the correlation rule should page an analyst.
+title: Web Request For Missing Or Forbidden Path
+id: 34e136ed-f2ca-430b-a3d6-39948bb961bc
+name: web_missing_or_forbidden_path
+status: experimental
+description: |
+    Matches a single web request answered with 403 or 404, ignoring common static
+    assets. Building block for the Web Directory Enumeration Spike correlation
+    below. Not an alert on its own.
+references:
+    - https://attack.mitre.org/techniques/T1595/003/
+author: codersakib1
+date: 2026-12-28
+tags:
+    - attack.reconnaissance
+    - attack.t1595.003
+logsource:
+    category: webserver
+detection:
+    selection:
+        sc-status:
+            - 403
+            - 404
+    filter_main_static_assets:
+        cs-uri-stem|endswith:
+            - '.css'
+            - '.gif'
+            - '.ico'
+            - '.jpg'
+            - '.js'
+            - '.map'
+            - '.png'
+            - '.svg'
+            - '.woff2'
+    filter_optional_authorised_scanner:
+        # Placeholder address (RFC 5737). Replace with your scanner or delete.
+        c-ip: '192.0.2.50'
+    condition: selection and not 1 of filter_main_* and not 1 of filter_optional_*
+falsepositives:
+    - Broken links and old bookmarks
+level: informational
+---
+title: Web Directory Enumeration Spike
+id: 30d85d3d-d5a7-4d50-83c2-7053b7f2ef00
+status: experimental
+description: |
+    Detects one client IP requesting 50 or more DISTINCT missing or forbidden paths
+    on one site within 5 minutes. This is the pattern left by wordlist tools such
+    as gobuster, ffuf, dirsearch and feroxbuster. Counting distinct paths, rather
+    than total errors, avoids alerting on one broken link requested repeatedly.
+references:
+    - https://attack.mitre.org/techniques/T1595/003/
+author: codersakib1
+date: 2026-12-28
+tags:
+    - attack.reconnaissance
+    - attack.t1595.003
+correlation:
+    type: value_count
+    rules:
+        - web_missing_or_forbidden_path
+    group-by:
+        - c-ip
+        - cs-host
+    timespan: 5m
+    condition:
+        field: cs-uri-stem
+        gte: 50
+falsepositives:
+    - Search engine and SEO crawlers after a site migration
+    - Authorised vulnerability scanners and penetration tests
+    - Many users behind one proxy or carrier-grade NAT address
+    - Uptime or link-checking tools
+level: medium
+
+# ---------------------------------------------------------------------------
+# TUNING NOTES
+#
+# Prerequisite: c-ip must be the real client. Behind a CDN, WAF or load balancer
+#   it is often the proxy address, which merges every visitor into one source.
+#   Map X-Forwarded-For to c-ip, and trust it only when set by your own proxy.
+#
+# Threshold: baseline distinct 403/404 paths per client over 14-30 days. Expect a
+#   temporary rise after a migration or redesign.
+#
+# Exclusions: verify search crawlers by reverse and forward DNS. Never exclude on
+#   User-Agent, because the client controls it.
+#
+# Severity: scanning of internet-facing sites is constant background noise, so
+#   MEDIUM is the ceiling for errors alone. Raise to HIGH when the same client also
+#   gets a 200 on a sensitive path (backup, .git, .env, admin), or is internal.
+#
+# Known blind spots:
+#   - Sites that return 200 or a redirect for missing pages. Use response size.
+#   - Slow scans under 50 paths per 5m. Add a 24h variant.
+#   - Scans spread over rotating IPs. Group by JA4/TLS fingerprint if available.
+#   - Discovery of static files, because those extensions are filtered out.
+# ---------------------------------------------------------------------------
